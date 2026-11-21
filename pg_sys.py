@@ -30,47 +30,56 @@ ALIASES = {  # commande opsh demander dans lennoncé du projet et leur equivalen
     'newdir': 'mkdir',
     'newfile': 'touch',
 }
-# Si la commande tapée est un alias, on remplace args[0] par la vraie commande
-if args[0] in ALIASES:
-    args[0] = ALIASES[args[0]]
+
+builtin_affichage= ["path", "say", "info", "past", "osinfo"]  # liste des builtins demandés dans l'énoncé du projet
+
+def builtin(args, historique):
+    """Exécute les builtins qui produisent un affichage."""
+    if args[0] == "path": # path remplace pwd
+        print(os.getcwd())
+    elif args[0] == "say": # say remplace echo
+        print(" ".join(args[1:]))
+
+    elif args[0] == "osinfo":  #osinfo spécifique au TP
+        print("Systèmes d'Exploitation -- UIR/ESIN")
+    elif args[0] == "info":
+        print(
+            "Builtins : go, quit, path, say, info, past, osinfo | Alias : list, show, copy, move, del, newdir, newfile"
+        )
+    elif args[0] == "past":
+        for i, cmd in enumerate(historique, 1):
+            print(f" {i}  {cmd}")
 
 """____________________________________________________________________________________________________________________________"""
 
-def pipeline_fork(commandes):
+def pipeline_fork(commandes,historique):
     nb_cmds = len(commandes)  # 
     pids = []
     input_file = 0  # Entrée standard initiale (stdin = 0)
 
-    for i, cmd_str in enumerate(commandes):
+    for i, cmd in enumerate(commandes):
         # Découpage sécurisé des arguments (gère les guillemets)
-        args = shlex.split(cmd_str.strip())
+        try:
+            args = shlex.split(cmd.strip())
+        except ValueError: 
+            print( "opsh: guilemet non fermé", file=sys.stderr) #?
+            return
         if not args:
             continue
+         # Si la commande tapée est un alias, on remplace args[0] par la vraie commande
+        if args[0] in ALIASES:  
+            args[0] = ALIASES[args[0]]
     
         # Gestion des commandes internes (built-ins)
-        if args[0] == "exit":
+        if args[0] == "quit": # quit remplace exit
             sys.exit(0)
-        if args[0] == "go":
+        if args[0] == "go": # go remplace cd
             try:
+                """os.chdir(...) change le répertoire courant du processus. """
                 os.chdir(args[1] if len(args) > 1 else os.path.expanduser("~"))
             except Exception as e:
                 print(f"opsh: go: {e}", file=sys.stderr)
             return
-        # quit remplace exit
-        elif args[0] == "quit":
-            sys.exit(0)
-        # path remplace pwd
-        elif args[0] == "path":
-            print(os.getcwd())
-        # say remplace echo
-        elif args[0] == "say":
-            print(" ".join(args[1:]))
-        # osinfo spécifique au TP
-        elif args[0] == "osinfo":
-            print("Systèmes d'Exploitation -- UIR/ESIN")
-
-
-
 
         # Création d'un pipe sauf pour la dernière commande
         if i < nb_cmds - 1:
@@ -97,6 +106,10 @@ def pipeline_fork(commandes):
                 os.close(write_fd)
                 os.close(read_fd)
 
+            if args[0] in builtin_affichage:
+                builtin(args, historique)
+                sys.stdout.flush() #flush() force l'envoi du contenu du tampon(accumulation de print dans le systeme )
+                os._exit(0)
 
             # 3. Exécution du binaire
             try:
@@ -104,8 +117,8 @@ def pipeline_fork(commandes):
             except FileNotFoundError:
                 print(
                     f"opsh: commande introuvable : {args[0]}", file=sys.stderr
-                )
-                os._exit(127)
+                    )
+                os._exit(127) # code eurreur spécifique pour "commande introuvable"
             except Exception as e:
                 print(f"opsh: erreur d'exécution : {e}", file=sys.stderr)
                 os._exit(1)
@@ -128,18 +141,20 @@ def pipeline_fork(commandes):
 
 
 def repl():
+    historique = []   #liste des commandes tapées (pour "past")
     while True:
         try:
             # 1. Prompt & Lecture
             entree = input("opsh> ").strip()
             if not entree:
                 continue
+            historique.append(entree)
 
             # 2. Découpage par '->'
             commandes = entree.split("->")
 
             # 3. Exécution
-            executer_pipeline_fork(commandes)
+            pipeline_fork(commandes,historique)
 
         except EOFError:  # Gestion de Ctrl+D
             print()
@@ -159,7 +174,7 @@ if __name__ == "__main__":
 
 
 """ ____________________________________________________________________"""
-try : # verifier si le fork() a reussi ou pas, si il a reussi il retourne 0 pour le processus fils et le pid du processus fils pour le processus pere, sinon il retourne -1.
+'''try : # verifier si le fork() a reussi ou pas, si il a reussi il retourne 0 pour le processus fils et le pid du processus fils pour le processus pere, sinon il retourne -1.
     p= os.fork() # cree un processus fils
 except OSError:
     print("erreur de la commande fork()")
@@ -167,4 +182,4 @@ except OSError:
 if p==0: # processus fils
     print("je suis le processus fils", os.getpid(), "et mon pere est", os.getppid())
 else:
-    print("je suis le processus pere", os.getpid(), "et mon fils est", p)
+    print("je suis le processus pere", os.getpid(), "et mon fils est", p)'''
