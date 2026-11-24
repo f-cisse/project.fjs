@@ -10,17 +10,20 @@ de gere les signaux , les processus, acceder au systeme de  fichiers, gere les g
 
 """ Le module natif shlex  permet de découper et sécuriser des 
 chaînes de caractères comme le ferait un terminal Unix"""
+
+"""Le module subprocess permet de lancer de nouveaux processus, les connecter à des tubes
+ d'entrée/sortie/erreur, et d'obtenir leurs codes de retour. """
+
+""" le module signal permetde gérer les signaux système  """
 import sys
 import os
 import shlex
-import time 
+import subprocess
+import signal
 # rappel: pid = id du processus, et ppid = parent du pid précédent
-#pid = os.getpid()
-#ppid = os.getppid() 
-#print( "je suis le processus", pid, "et mon pere est", ppid)
-#time.sleep(15)
-"""_____________________________________________________________________________________________________________________"""
 
+"""_____________________________________________________________________________________________________________________"""
+print("Bienvenue dans le shell opsh ! Tapez 'info' pour la liste des commandes disponibles.")
 ALIASES = {  # commande opsh demander dans lennoncé du projet et leur equivalent 
     'list': 'ls',
     'show': 'cat',
@@ -51,6 +54,14 @@ def builtin(args, historique):
             print(f" {i}  {cmd}")
 
 """____________________________________________________________________________________________________________________________"""
+def chemins():
+    chemin = os.getcwd()               # dossier courant
+    home = os.path.expanduser("~")     # dossier personnel
+    if chemin == home or chemin.startswith(home + "/"):
+        chemin = "~" + chemin[len(home):]   # remplace /home/fcisse par ~
+    return f"opsh:{chemin}> "
+
+
 
 def pipeline_fork(commandes,historique):
     nb_cmds = len(commandes)  # 
@@ -140,15 +151,43 @@ def pipeline_fork(commandes,historique):
         os.waitpid(pid, 0)
 
 
+""" Le signal SIGCHLD est envoyé automatiquement par le système d'exploitation à un processus parent dès 
+qu'un de ses processus enfants se termine, s'arrête ou reprend."""
+"""Le signal SIGINT = Interrupt. Envoyé par le terminal pour arrêter le processus au premier plan(Ctrl+c) """
+
+def sigchld(num_signal, frame):
+    """Gestion du signal SIGCHLD pour éviter les processus zombies."""
+    while True:
+        try: 
+            pid, status = os.waitpid(-1, os.WNOHANG) #attend la terminaison de n'importe quel processus enfant ne bloque pas le shell si y'a plus denfant
+            if pid == 0:  # Aucun enfant terminé
+                break
+        except ChildProcessError:
+            break  # Aucun enfant à attendre
+
 def repl():
+
+    signal.signal(signal.SIGINT, signal.SIG_IGN) # # le shell ne meurt pas avec Ctrl+C
+    signal.signal(signal.SIGCHLD, sigchld)
+
     historique = []   #liste des commandes tapées (pour "past")
     while True:
         try:
             # 1. Prompt & Lecture
-            entree = input("opsh> ").strip()
+            entree = input(chemins()).strip()     
             if not entree:
                 continue
             historique.append(entree)
+
+
+
+            # Détection du "&" a la fin de la ligne de commande
+            arriere_plan = False
+            if entree.endswith("&"):
+                arriere_plan = True
+                entree = entree[:-1].strip()
+                if not entree:
+                    continue
 
             # 2. Découpage par '->'
             commandes = entree.split("->")
@@ -164,6 +203,7 @@ def repl():
             continue
 
 
+
 if __name__ == "__main__":
     repl()
 
@@ -173,13 +213,3 @@ if __name__ == "__main__":
 
 
 
-""" ____________________________________________________________________"""
-'''try : # verifier si le fork() a reussi ou pas, si il a reussi il retourne 0 pour le processus fils et le pid du processus fils pour le processus pere, sinon il retourne -1.
-    p= os.fork() # cree un processus fils
-except OSError:
-    print("erreur de la commande fork()")
-    sys.exit(-1)
-if p==0: # processus fils
-    print("je suis le processus fils", os.getpid(), "et mon pere est", os.getppid())
-else:
-    print("je suis le processus pere", os.getpid(), "et mon fils est", p)'''
