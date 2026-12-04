@@ -105,8 +105,8 @@ def chemins():
 
 
 
-def pipeline_fork(commandes,historique, arriere_plan= False):
-    nb_cmds = len(commandes)  # 
+def pipeline_fork(commandes,historique, local_vars, last_status, last_bg_pid, arriere_plan= False):
+    nb_cmds = len(commandes)  
     pids = []
     input_file = 0  # Entrée standard initiale (stdin = 0)
 
@@ -116,9 +116,25 @@ def pipeline_fork(commandes,historique, arriere_plan= False):
             args = shlex.split(cmd.strip())
         except ValueError: 
             print( "opsh: guilemet non fermé", file=sys.stderr) #?
-            return
+            return last_status, last_bg_pid
         if not args:
             continue
+
+        # Expansion des variables ($?, $!, ${VAR}, $VAR) sur chaque argument
+        args = [
+            expand_vars(arg, local_vars, last_status, last_bg_pid)
+            for arg in args
+        ]
+
+        # Affectation simple de variable locale (ex: X=10) quand il n'y a pas de pipe
+        if nb_cmds == 1 and len(args) == 1 and "=" in args[0]:
+            nom, valeur = args[0].split("=", 1)
+            if nom.isidentifier():
+                local_vars[nom] = valeur
+                return 0, last_bg_pid
+
+
+
          # Si la commande tapée est un alias, on remplace args[0] par la vraie commande
         if args[0] in ALIASES:  
             args[0] = ALIASES[args[0]]
@@ -130,9 +146,36 @@ def pipeline_fork(commandes,historique, arriere_plan= False):
             try:
                 """os.chdir(...) change le répertoire courant du processus. """
                 os.chdir(args[1] if len(args) > 1 else os.path.expanduser("~"))
+                return 0, last_bg_pid
             except Exception as e:
                 print(f"opsh: go: {e}", file=sys.stderr)
-            return
+            return 1, last_bg_pid
+        if args[0] == "export":
+            if len(args) == 1:
+                for k, v in sorted(os.environ.items()):
+                    print(f"{k}={v}")
+                return 0, last_bg_pid
+            for item in args[1:]:
+                if "=" in item:
+                    nom, valeur = item.split("=", 1)
+                    if nom.isidentifier():
+                        local_vars[nom] = valeur
+                        os.environ[nom] = valeur
+                    else:
+                        print(f"opsh: export: nom invalide : {nom}", file=sys.stderr)
+                        return 1, last_bg_pid
+                else:
+                    nom = item
+                    if not nom.isidentifier():
+                        print(f"opsh: export: nom invalide : {nom}", file=sys.stderr)
+                        return 1, last_bg_pid
+                    if nom in local_vars:
+                        os.environ[nom] = local_vars[nom]
+                    elif nom not in os.environ:
+                        os.environ[nom] = ""
+            return 0, last_bg_pid
+
+
 
         # Création d'un pipe sauf pour la dernière commande
         if i < nb_cmds - 1:
@@ -199,7 +242,9 @@ def pipeline_fork(commandes,historique, arriere_plan= False):
         # On n'attend pas : le shell rend la main tout de suite
         for pid in pids:
             pids_arriere_plan.add(pid)
-        print(f"[arrière-plan] {pids[-1]}")
+        last_bg_pid = pids[-1]
+        print(f"[arrière-plan] {last_bg_pid}")
+        return last_status, last_bg_pid
     else:
         # Attente de la fin de tous les processus enfants
         for pid in pids:
@@ -207,6 +252,23 @@ def pipeline_fork(commandes,historique, arriere_plan= False):
                 os.waitpid(pid, 0)
             except ChildProcessError:
                 pass
+
+    # Attente de la fin de tous les processus enfants et récupération du code retour ($?)
+    new_status = last_status
+    for pid in pids:
+        try:
+            _, status = os.waitpid(pid, 0)
+            if os.WIFEXITED(status):
+                new_status = os.WEXITSTATUS(status)
+            elif os.WIFSIGNALED(status):
+                new_status = 128 + os.WTERMSIG(status)
+        except ChildProcessError:
+            pass
+
+    return new_status, last_bg_pid
+
+
+    
 
 
 """ Le signal SIGCHLD est envoyé automatiquement par le système d'exploitation à un processus parent dès 
@@ -223,6 +285,25 @@ def sigchld(num_signal, frame):
         except ChildProcessError:
             break  # Aucun enfant à attendre
 
+
+
+def expand_vars(token, local_vars, last_status, last_bg_pid):
+    def _lookup(name):
+        if name in local_vars:
+            return local_vars[name]
+        if name in os.environ:
+            return os.environ[name]
+        return ""
+
+    token = token.replace("$?", str(last_status))
+    bg_str = str(last_bg_pid) if last_bg_pid is not None else ""
+    token = token.replace("$!", bg_str)
+    token = re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", lambda m: _lookup(m.group(1)), token)
+    token = re.sub(r"\$([A-Za-z_][A-Za-z0-9_]*)", lambda m: _lookup(m.group(1)), token)
+    return token
+
+
+
  # Jalon 5 
 FICHIER_RC = os.path.expanduser("~/.opshrc")           # exécuté au démarrage
 FICHIER_HIST = os.path.expanduser("~/.opsh_history")   # historique conservé
@@ -231,7 +312,7 @@ COMMANDES = ["go", "path", "say", "past", "info", "osinfo", "quit"] + list(ALIAS
  
  
 # 1. Substitution de commande : $(...) 
-def capturer_sortie(commande, historique):
+def capturer_sortie(commande, historique, local_vars, last_status, last_bg_pid):
     """Exécute 'commande' et renvoie ce qu'elle a affiché (texte)."""
     lecture, ecriture = os.pipe()
     pid = os.fork()
@@ -242,7 +323,7 @@ def capturer_sortie(commande, historique):
         os.close(ecriture)
         signal.signal(signal.SIGINT, signal.SIG_DFL)
         try:
-            pipeline_fork(commande.split("->"), historique)
+            pipeline_fork(commande.split("->"), historique, local_vars,last_status,last_bg_pid)
         finally:
             sys.stdout.flush()
             os._exit(0)          # le fils ne doit jamais revenir dans la boucle du shell
@@ -265,13 +346,13 @@ def capturer_sortie(commande, historique):
     return " ".join(shlex.quote(mot) for mot in texte.split())
  
  
-def substituer(ligne, historique):
+def substituer(ligne, historique, local_vars, last_status, last_bg_pid):
     """Remplace chaque $(cmd) ou `cmd` par la sortie de cmd (les plus internes d'abord)."""
     motif_dollar = re.compile(r"\$\(([^()]*)\)")
     motif_backtick = re.compile(r"`([^`]*)`")
     for _ in range(10):          # limite pour éviter une boucle infinie
-        nouvelle = motif_dollar.sub(lambda m: capturer_sortie(m.group(1), historique), ligne)
-        nouvelle = motif_backtick.sub(lambda m: capturer_sortie(m.group(1), historique), nouvelle)
+        nouvelle = motif_dollar.sub(lambda m: capturer_sortie(m.group(1), historique, local_vars, last_status, last_bg_pid), ligne)
+        nouvelle = motif_backtick.sub(lambda m: capturer_sortie(m.group(1), historique, local_vars, last_status, last_bg_pid), nouvelle)
         if nouvelle == ligne:
             break
         ligne = nouvelle
@@ -279,16 +360,18 @@ def substituer(ligne, historique):
  
  
 #_____________ Traitement d'une ligne (utilisé par le REPL et par .opshrc)
-def traiter_ligne(entree, historique):
-    entree = substituer(entree, historique)     # AVANT le découpage sur "->"
+def traiter_ligne(entree, historique, local_vars, last_status, last_bg_pid):
+    entree = substituer(entree, historique, local_vars, last_status, last_bg_pid)
     arriere_plan = False
     if entree.endswith("&"):
         arriere_plan = True
         entree = entree[:-1].strip()
         if not entree:
-            return
+            return last_status, last_bg_pid
     commandes = entree.split("->")
-    pipeline_fork(commandes, historique, arriere_plan)
+    return pipeline_fork(
+        commandes, historique, local_vars, last_status, last_bg_pid, arriere_plan=arriere_plan
+    )
  
  
 # 2. Fichier de configuration .opshrc 
@@ -300,7 +383,7 @@ def charger_rc(historique):
             ligne = ligne.strip()
             if ligne == "" or ligne.startswith("#"):    # lignes vides et commentaires
                 continue
-            traiter_ligne(ligne, historique)
+            traiter_ligne(ligne, historique, local_vars, last_status, last_bg_pid)
  
  
 #3 et 4. Historique (flèches) et complétion (Tab)
@@ -342,10 +425,6 @@ def configurer_readline():
 
 
 
-
-
-
-
 def repl():
 
     signal.signal(signal.SIGINT, signal.SIG_IGN) # # le shell ne meurt pas avec Ctrl+C
@@ -353,6 +432,10 @@ def repl():
     configurer_readline()
     historique = []   #liste des commandes tapées (pour "past")
     charger_rc(historique)
+
+    local_vars = {}      # variables locales au shell (NOM=valeur)
+    last_status = 0      # code de retour de la dernière commande ($?)
+    last_bg_pid = None   # PID du dernier processus en arrière-plan ($!)
     while True:
         try:
             # 1. Prompt & Lecture
@@ -360,7 +443,9 @@ def repl():
             if not entree:
                 continue
             historique.append(entree)
-            traiter_ligne(entree, historique)
+            last_status, last_bg_pid = traiter_ligne(entree, historique, local_vars, last_status, last_bg_pid)
+
+             
 
         except EOFError:  # Gestion de Ctrl+D
             print()
