@@ -159,7 +159,7 @@ def pipeline_fork(commandes,historique):
                 flags = os.O_WRONLY | os.O_CREAT
                 if mode_sortie == "ajouter":
                     flags |= os.O_APPEND
-                else:s
+                else:
                     flags |= os.O_TRUNC
 
                 fd = os.open(fichier_sortie, flags, 0o666)
