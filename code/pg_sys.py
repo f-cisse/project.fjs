@@ -93,7 +93,7 @@ def builtin(args, historique):
 
 
 
-pids_arriere_plan = set()   # processus lancés avec "&" et pas encore terminés
+
 
 """____________________________________________________________________________________________________________________________"""
 def chemins():
@@ -104,6 +104,33 @@ def chemins():
     return f"opsh:{chemin}> "
 
 
+def extraire_redirections(args):
+    """Sépare les mots de la commande et les redirections (> >> <).
+    Renvoie (args_propres, fichier_entree, fichier_sortie, ajout)."""
+    propres = []
+    entree = None
+    sortie = None
+    ajout = False
+    i = 0
+    while i < len(args):
+        if args[i] == ">" and i + 1 < len(args):
+            sortie = args[i + 1]
+            ajout = False
+            i += 2
+        elif args[i] == ">>" and i + 1 < len(args):
+            sortie = args[i + 1]
+            ajout = True
+            i += 2
+        elif args[i] == "<" and i + 1 < len(args):
+            entree = args[i + 1]
+            i += 2
+        else:
+            propres.append(args[i])
+            i += 1
+    return propres, entree, sortie, ajout
+
+
+pids_arriere_plan = set()   # processus lancés avec "&" et pas encore terminés
 
 def pipeline_fork(commandes,historique, local_vars, last_status, last_bg_pid, arriere_plan= False):
     nb_cmds = len(commandes)  
@@ -208,6 +235,28 @@ def pipeline_fork(commandes,historique, local_vars, last_status, last_bg_pid, ar
                 os.dup2(write_fd, 1)
                 os.close(write_fd)
                 os.close(read_fd)
+
+             # REDIRECTIONS vers / depuis des fichiers
+            args, entree, sortie, ajout = extraire_redirections(args)
+            try:
+                if entree is not None:
+                    fd = os.open(entree, os.O_RDONLY)
+                    os.dup2(fd, 0)
+                    os.close(fd)
+                if sortie is not None:
+                    mode = os.O_WRONLY | os.O_CREAT
+                    if ajout:
+                        mode = mode | os.O_APPEND
+                    else:
+                        mode = mode | os.O_TRUNC
+                    fd = os.open(sortie, mode, 0o644)
+                    os.dup2(fd, 1)
+                    os.close(fd)
+            except OSError as e:
+                print(f"opsh: redirection : {e}", file=sys.stderr)
+                os._exit(1)
+            if not args:
+                os._exit(0)
 
             if args[0] in builtin_affichage:
                 builtin(args, historique)

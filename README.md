@@ -205,30 +205,11 @@ opsh:~> ps -f
 |---|---|---|
 | 1 | Boucle REPL, découpage sur `->`, `fork` / `exec` / `wait` | Fait |
 | 2 | Builtins et alias | Fait |
-| 2 | Redirections `>`, `>>`, `<` | [À compléter] |
+| 2 | Redirections `>`, `>>`, `<` | Fait|
 | 3 | Pipes `->`, arrière-plan `&`, signaux `SIGINT` / `SIGCHLD` | Fait |
-| 4 | Variables et expansion (`$VAR`, `export`, `$?`, `$!`) | [À compléter] |
+| 4 | Variables et expansion (`$VAR`, `export`, `$?`, `$!`) | Fait |
 | 5 | Substitution `$(...)`, `.opshrc`, historique et complétion | Fait |
 | 6 | Mode script (`if` / `for` / `while`) | [À compléter] |
-
-## Concepts du cours illustrés
-
-- **Programme vs processus**, et `fork` / `exec` / `wait`.
-- **Zombie** (fils terminé non récupéré) et **orphelin** (fils dont le père est mort). `waitpid` et le gestionnaire `SIGCHLD` évitent les zombies.
-- **Descripteurs de fichiers** 0 (stdin), 1 (stdout), 2 (stderr), et `dup2`.
-- **Tube** (`pipe`) comme moyen de communication entre processus (IPC), utilisé pour `->` et pour `$(...)`.
-- **Signaux** : `SIGINT` (clavier), `SIGCHLD` (fin d'un fils), et le fait qu'un signal ignoré le reste après `exec`.
-- **`go` builtin** : pourquoi un changement de dossier ne peut pas se faire dans un fils.
-- **Mode utilisateur / noyau** : `fork`, `execvp`, `pipe`, `dup2`, `waitpid` sont des appels système.
-- **`PATH`** : `os.execvp` cherche le programme dans les dossiers du `PATH`.
-
-## Limites connues
-
-- Fonctionne uniquement sous Linux / WSL.
-- `past` n'affiche que les commandes de la session en cours (les flèches, elles, utilisent l'historique sauvegardé).
-- La substitution `$(...)` ne tient pas compte des apostrophes simples : `say '$(path)'` est quand même substitué.
-- Le gestionnaire `sigchld` utilise `waitpid(-1, ...)` : il peut récupérer un fils du premier plan avant le père, qui perd alors son code de retour (à prendre en compte pour `$?`).
-- `go -` (retour au dossier précédent) n'est pas géré, et `go` / `quit` ne peuvent pas faire partie d'un pipe.
 
 ## Structure du dépôt
 
