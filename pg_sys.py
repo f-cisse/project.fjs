@@ -50,13 +50,49 @@ def builtin(args, historique):
         for i, cmd in enumerate(historique, 1):
             print(f" {i}  {cmd}")
 
-"""____________________________________________________________________________________________________________________________"""
+
+def analyser_redirections(args):
+    nouvelle_args = []
+    fichier_entree = None
+    fichier_sortie = None
+    mode_sortie = None
+
+    i = 0
+
+    while i < len(args):
+
+        if args[i] in ("<", ">", ">>"):
+
+            operateur = args[i]
+
+            if i + 1 >= len(args) or args[i + 1] in ("<", ">", ">>"):
+                raise ValueError("nom de fichier manquant")
+
+            nom_fichier = args[i + 1]
+
+            if operateur == "<":
+                fichier_entree = nom_fichier
+
+            elif operateur == ">":
+                fichier_sortie = nom_fichier
+                mode_sortie = "ecraser"
+
+            elif operateur == ">>":
+                fichier_sortie = nom_fichier
+                mode_sortie = "ajouter"
+
+            i += 2
+
+        else:
+            nouvelle_args.append(args[i])
+            i += 1
+
+    return nouvelle_args, fichier_entree, fichier_sortie, mode_sortie
 
 def pipeline_fork(commandes,historique):
     nb_cmds = len(commandes)  # 
     pids = []
     input_file = 0  # Entrée standard initiale (stdin = 0)
-
     for i, cmd in enumerate(commandes):
         # Découpage sécurisé des arguments (gère les guillemets)
         try:
@@ -64,6 +100,14 @@ def pipeline_fork(commandes,historique):
         except ValueError: 
             print( "opsh: guilemet non fermé", file=sys.stderr) #?
             return
+        if not args:
+            continue
+        try:
+            args, fichier_entree, fichier_sortie, mode_sortie = analyser_redirections(args)
+        except ValueError as e:
+            print(f"opsh: {e}", file=sys.stderr)
+            return
+
         if not args:
             continue
          # Si la commande tapée est un alias, on remplace args[0] par la vraie commande
@@ -104,7 +148,23 @@ def pipeline_fork(commandes,historique):
             if write_fd is not None:
                 os.dup2(write_fd, 1)
                 os.close(write_fd)
-                os.close(read_fd)
+                os.close(read_fd)  
+ 
+            if fichier_entree is not None:
+                fd = os.open(fichier_entree, os.O_RDONLY)
+                os.dup2(fd, 0)
+                os.close(fd)
+
+            if fichier_sortie is not None:
+                flags = os.O_WRONLY | os.O_CREAT
+                if mode_sortie == "ajouter":
+                    flags |= os.O_APPEND
+                else:
+                    flags |= os.O_TRUNC
+
+                fd = os.open(fichier_sortie, flags, 0o666)
+                os.dup2(fd, 1)
+                os.close(fd)
 
             if args[0] in builtin_affichage:
                 builtin(args, historique)
@@ -138,6 +198,8 @@ def pipeline_fork(commandes,historique):
     # Attente de la fin de tous les processus enfants
     for pid in pids:
         os.waitpid(pid, 0)
+
+"""" -----------------------------"""
 
 
 def repl():
